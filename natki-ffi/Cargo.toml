@@ -1,0 +1,27 @@
+[package]
+name = "natki-ffi"
+version = "0.1.0-beta.1"
+description = "UniFFI bridge exposing natki-core to Natki Mobile (Android / iOS)"
+authors = ["Natki"]
+edition = "2021"
+
+[lib]
+name = "natki_ffi"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+
+[dependencies]
+natki-core = { git = "https://github.com/kan-ckm/Natki.git", tag = "v2.2.0" }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+uniffi = { version = "0.28.3", features = ["cli"] }
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = true

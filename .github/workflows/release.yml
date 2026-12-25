@@ -1,0 +1,168 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "beta-*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version name override (e.g. beta-0.1)"
+        required: false
+        default: "beta-0.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    name: Build & Publish Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version metadata
+        id: version
+        shell: bash
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ inputs.version_name }}"
+          fi
+          IS_PRE="false"
+          if [[ "$TAG" == beta-* || "$TAG" == *-alpha* || "$TAG" == *-rc* ]]; then
+            IS_PRE="true"
+          fi
+          VERSION_CODE="${{ github.run_number }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+          echo "NATKI_VERSION_NAME=$TAG" >> "$GITHUB_ENV"
+          echo "NATKI_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+
+      - name: Extract release notes from annotated tag
+        if: github.ref_type == 'tag'
+        id: notes
+        shell: bash
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          if [[ "$(git cat-file -t "refs/tags/$TAG")" == "tag" ]]; then
+            git tag -l --format='%(contents)' "$TAG" | sed -e '/./,$!d' > release-notes.md
+          fi
+          if [[ -s release-notes.md ]]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
+
+      - name: Export ANDROID_NDK_HOME
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install Rust Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: natki-ffi
+          key: android-ndk-release
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Check & test natki-ffi
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo check --manifest-path natki-ffi/Cargo.toml
+          cargo test --manifest-path natki-ffi/Cargo.toml
+
+      - name: Build natki-ffi (.so + Kotlin bindings)
+        run: ./scripts/build-rust-android.sh
+
+      - name: Decode optional release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/natki-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/natki-release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run unit tests & build release APKs
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle --no-daemon testDebugUnitTest assembleRelease
+
+      - name: Package APKs & checksums
+        shell: bash
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          mkdir -p dist
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            name="$(basename "$apk")"
+            if [[ "$name" == *arm64-v8a* ]]; then
+              cp "$apk" "dist/Natki-Mobile-${TAG}-arm64-v8a.apk"
+            elif [[ "$name" == *x86_64* ]]; then
+              cp "$apk" "dist/Natki-Mobile-${TAG}-x86_64.apk"
+            elif [[ "$name" == *universal* ]]; then
+              cp "$apk" "dist/Natki-Mobile-${TAG}-universal.apk"
+            else
+              cp "$apk" "dist/Natki-Mobile-${TAG}-${name}"
+            fi
+          done
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh dist
+
+      - name: Publish GitHub Release (with tag notes)
+        if: github.ref_type == 'tag' && steps.notes.outputs.has_notes == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
+          body_path: release-notes.md
+          generate_release_notes: false
+
+      - name: Publish GitHub Release (generated notes)
+        if: github.ref_type == 'tag' && steps.notes.outputs.has_notes != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
+          generate_release_notes: true
+
+      - name: Upload workflow artifacts (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: natki-mobile-release-apk
+          path: dist/*
+          if-no-files-found: error

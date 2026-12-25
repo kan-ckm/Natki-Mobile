@@ -5,6 +5,8 @@ target/
 .gradle/
 build/
 app/build/
+android/app/src/main/jniLibs/
+android/app/src/main/java/uniffi/
 local.properties
 *.apk
 *.aab
