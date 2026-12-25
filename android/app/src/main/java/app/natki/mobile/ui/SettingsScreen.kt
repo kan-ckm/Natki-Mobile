@@ -23,6 +23,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.natki.mobile.R
+import app.natki.mobile.diag.NatkiLog
 import app.natki.mobile.ui.theme.NatkiColors
 
 @Composable
@@ -44,7 +47,10 @@ fun SettingsScreen(
     onIncludeBetaChange: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
 ) {
+    val logEntries by NatkiLog.entries.collectAsState()
+    val lastCrash by NatkiLog.lastCrash.collectAsState()
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -177,6 +183,38 @@ fun SettingsScreen(
                                 text = if (available != null) "Update to ${available.tagName}" else "Check for updates",
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        item {
+            GlassCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Diagnostics & Logs",
+                        color = NatkiColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (!lastCrash.isNullOrBlank()) {
+                            "Crash report captured from a previous session · ${logEntries.size} log entries"
+                        } else {
+                            "${logEntries.size} log entries recorded (tokens & cookies redacted)"
+                        },
+                        color = if (!lastCrash.isNullOrBlank()) NatkiColors.ErrorText else NatkiColors.TextSecondary,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Button(
+                        onClick = onOpenDiagnostics,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = NatkiColors.Surface,
+                            contentColor = NatkiColors.Primary,
+                        ),
+                    ) {
+                        Text("View logs")
                     }
                 }
             }

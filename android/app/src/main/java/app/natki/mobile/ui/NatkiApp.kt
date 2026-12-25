@@ -75,6 +75,7 @@ fun NatkiApp(
     val context = LocalContext.current
 
     var showNowPlaying by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
     var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
 
     LaunchedEffect(ui.highQualityAudio) {
@@ -192,9 +193,17 @@ fun NatkiApp(
                     onIncludeBetaChange = viewModel::setIncludeBetaUpdates,
                     onCheckForUpdates = { viewModel.checkForUpdates(userInitiated = true) },
                     onOpenUpdateDialog = viewModel::reopenUpdateDialog,
+                    onOpenDiagnostics = { showDiagnostics = true },
                 )
             }
         }
+    }
+
+    if (showDiagnostics) {
+        DiagnosticsSheet(
+            onDismiss = { showDiagnostics = false },
+            onFeedback = viewModel::postStatusMessage,
+        )
     }
 
     if (showNowPlaying && playback.currentTrack != null) {

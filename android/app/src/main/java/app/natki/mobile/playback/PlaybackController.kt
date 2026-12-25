@@ -15,6 +15,8 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import app.natki.mobile.core.NatkiCoreClient
 import app.natki.mobile.core.Track
+import app.natki.mobile.diag.LogCategory
+import app.natki.mobile.diag.NatkiLog
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +72,16 @@ class PlaybackController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            val stateName = when (playbackState) {
+                Player.STATE_IDLE -> "IDLE"
+                Player.STATE_BUFFERING -> "BUFFERING"
+                Player.STATE_READY -> "READY"
+                Player.STATE_ENDED -> "ENDED"
+                else -> "UNKNOWN($playbackState)"
+            }
+            val trackId = _state.value.currentTrack?.id ?: "-"
+            NatkiLog.info(LogCategory.PLAYBACK, "Player state -> $stateName", "track=$trackId")
+
             val buffering = playbackState == Player.STATE_BUFFERING
             val controller = mediaController
             val duration = controller?.duration?.takeIf { it > 0L } ?: _state.value.durationMs
@@ -81,6 +93,13 @@ class PlaybackController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val trackId = _state.value.currentTrack?.id ?: "-"
+            NatkiLog.error(
+                LogCategory.PLAYBACK,
+                "Player error (${error.errorCodeName})",
+                "track=$trackId",
+                error,
+            )
             _state.update {
                 it.copy(
                     isPlaying = false,
@@ -221,6 +240,7 @@ class PlaybackController(
     private fun resolveAndPlay(track: Track) {
         resolveJob?.cancel()
         resolveJob = scope.launch {
+            NatkiLog.info(LogCategory.PLAYBACK, "Starting track ${track.id}", track.title)
             _state.update { it.copy(isResolving = true, isBuffering = true, error = null) }
             val result = core.resolveStream(track.id, highQuality)
             result.onSuccess { stream ->

@@ -1,5 +1,7 @@
 package app.natki.mobile.core
 
+import app.natki.mobile.diag.LogCategory
+import app.natki.mobile.diag.NatkiLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.natki_ffi.MobileLyricLine
@@ -78,22 +80,63 @@ class FfiNatkiCoreClient(dataDir: String) : NatkiCoreClient {
     }
 
     override suspend fun homeFeed(): Result<List<HomeSection>> = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
         runCatching { core.homeFeed().map { it.toDomain() } }
+            .onSuccess { sections ->
+                NatkiLog.info(
+                    LogCategory.CORE,
+                    "homeFeed loaded (${sections.size} sections)",
+                    "${System.currentTimeMillis() - started}ms",
+                )
+            }
+            .onFailure { err ->
+                NatkiLog.error(LogCategory.CORE, "homeFeed failed", throwable = err)
+            }
     }
 
     override suspend fun searchSongs(query: String): Result<List<Track>> = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
         runCatching { core.searchSongs(query).map { it.toDomain() } }
+            .onSuccess { tracks ->
+                NatkiLog.info(
+                    LogCategory.CORE,
+                    "searchSongs \"$query\" -> ${tracks.size} items",
+                    "${System.currentTimeMillis() - started}ms",
+                )
+            }
+            .onFailure { err ->
+                NatkiLog.error(LogCategory.CORE, "searchSongs \"$query\" failed", throwable = err)
+            }
     }
 
     override suspend fun resolveStream(
         videoId: String,
         highQuality: Boolean,
     ): Result<ResolvedStream> = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
         runCatching { core.resolveStream(videoId, highQuality).toDomain() }
+            .onSuccess { stream ->
+                NatkiLog.info(
+                    LogCategory.CORE,
+                    "resolveStream $videoId (${stream.formatLabel.ifBlank { stream.codec }})",
+                    "hls=${stream.isHls}, hq=$highQuality, ${System.currentTimeMillis() - started}ms",
+                )
+            }
+            .onFailure { err ->
+                NatkiLog.error(
+                    LogCategory.CORE,
+                    "resolveStream $videoId failed",
+                    "hq=$highQuality, ${System.currentTimeMillis() - started}ms",
+                    err,
+                )
+            }
     }
 
     override suspend fun getLyrics(track: Track): Result<LyricsData?> = withContext(Dispatchers.IO) {
         runCatching { core.getLyrics(track.toFfi())?.toDomain() }
+            .onFailure { err ->
+                NatkiLog.warn(LogCategory.CORE, "getLyrics failed for ${track.id}", throwable = err)
+            }
     }
 
     override suspend fun toggleLike(track: Track): Boolean = withContext(Dispatchers.IO) {

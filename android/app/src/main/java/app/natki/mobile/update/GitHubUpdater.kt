@@ -2,6 +2,8 @@ package app.natki.mobile.update
 
 import android.content.Context
 import android.os.Build
+import app.natki.mobile.diag.LogCategory
+import app.natki.mobile.diag.NatkiLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -41,10 +43,18 @@ class GitHubAppUpdater(
                     currentVersion = currentVersion,
                     includeBeta = includeBeta,
                     supportedAbis = abis,
-                )
+                ).also { found ->
+                    NatkiLog.info(
+                        LogCategory.UPDATE,
+                        if (found != null) "Update found: ${found.tagName}" else "Already up to date",
+                        "current=$currentVersion, beta=$includeBeta",
+                    )
+                }
             } finally {
                 conn.disconnect()
             }
+        }.onFailure { err ->
+            NatkiLog.error(LogCategory.UPDATE, "Update check failed", throwable = err)
         }
     }
 
@@ -94,11 +104,15 @@ class GitHubAppUpdater(
                         target.delete()
                         error("Downloaded APK failed SHA-256 checksum verification.")
                     }
+                    NatkiLog.info(LogCategory.UPDATE, "SHA-256 verified for ${update.apkName}")
                 }
             }
 
+            NatkiLog.info(LogCategory.UPDATE, "Downloaded update ${update.tagName}", update.apkName)
             onProgress(1f)
             target
+        }.onFailure { err ->
+            NatkiLog.error(LogCategory.UPDATE, "Update download failed for ${update.tagName}", throwable = err)
         }
     }
 

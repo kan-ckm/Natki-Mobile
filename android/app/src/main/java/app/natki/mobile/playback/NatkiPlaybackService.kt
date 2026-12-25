@@ -15,6 +15,8 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import app.natki.mobile.MainActivity
+import app.natki.mobile.diag.LogCategory
+import app.natki.mobile.diag.NatkiLog
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
@@ -97,6 +99,7 @@ class NatkiPlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivity)
             .setCallback(callback)
             .build()
+        NatkiLog.info(LogCategory.PLAYBACK, "NatkiPlaybackService created")
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -110,6 +113,7 @@ class NatkiPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        NatkiLog.info(LogCategory.PLAYBACK, "NatkiPlaybackService destroyed")
         mediaSession?.run {
             player.release()
             release()
