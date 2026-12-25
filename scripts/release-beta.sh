@@ -25,14 +25,13 @@ trap 'rm -f "$NOTES_FILE"' EXIT
 cat > "$NOTES_FILE" <<EOF
 ## Natki Mobile $TAG
 
-- First beta build powered by **natki-core v2.2.0** via UniFFI (\`natki-ffi\`)
-- Kotlin + Jetpack Compose monochrome dark UI (Home, Search, Library, Settings, Mini Player & Now Playing sheet)
-- Background playback via **AndroidX Media3** (\`MediaSessionService\`, Notification, lock screen & Bluetooth controls)
-- Synced Lyrics panel (tap line to seek) and persistent local Liked songs / History / Playlists
+- In-app GitHub Releases auto-updater (Settings → Updates + automatic check on launch, beta/stable toggle, ABI auto-selection, SHA-256 verification, 1-tap install)
+- Signed with the permanent Natki Mobile release keystore so future updates install in-place without losing local data
+- Powered by **natki-core v2.2.0** via UniFFI (\`natki-ffi\`), Jetpack Compose monochrome UI, and **AndroidX Media3** background playback
 
 ### Install Notes
 - Download \`Natki-Mobile-$TAG-arm64-v8a.apk\` for most modern Android phones (smaller download), or \`universal.apk\` if unsure.
-- Beta builds without a release keystore are signed with a debug certificate for testing.
+- If upgrading from \`beta-0.1\` (debug-signed), uninstall \`beta-0.1\` once before installing \`$TAG\`. From \`$TAG\` onward, in-app updates install seamlessly over the existing app.
 EOF
 
 git tag -a "$TAG" -F "$NOTES_FILE"

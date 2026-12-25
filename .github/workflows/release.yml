@@ -50,6 +50,8 @@ jobs:
         shell: bash
         run: |
           TAG="${{ steps.version.outputs.tag }}"
+          # Explicitly fetch the annotated tag object so checkout doesn't leave a peeled commit ref
+          git fetch --force --depth=1 --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
           if [[ "$(git cat-file -t "refs/tags/$TAG")" == "tag" ]]; then
             git tag -l --format='%(contents)' "$TAG" | sed -e '/./,$!d' > release-notes.md
           fi

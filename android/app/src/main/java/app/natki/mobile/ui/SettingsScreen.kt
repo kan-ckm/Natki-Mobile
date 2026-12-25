@@ -4,10 +4,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -23,7 +29,11 @@ import app.natki.mobile.ui.theme.NatkiColors
 fun SettingsScreen(
     version: String,
     highQualityAudio: Boolean,
+    update: UpdateUiState,
     onHighQualityChange: (Boolean) -> Unit,
+    onIncludeBetaChange: (Boolean) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -79,17 +89,97 @@ fun SettingsScreen(
 
         item {
             GlassCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Updates",
+                        color = NatkiColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Installed: $version",
+                        color = NatkiColors.TextSecondary,
+                        fontSize = 12.sp,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Include beta updates",
+                                color = NatkiColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "Receive pre-release beta-* builds from GitHub",
+                                color = NatkiColors.TextMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Switch(
+                            checked = update.includeBeta,
+                            onCheckedChange = onIncludeBetaChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = NatkiColors.OnPrimary,
+                                checkedTrackColor = NatkiColors.Primary,
+                                uncheckedThumbColor = NatkiColors.TextSecondary,
+                                uncheckedTrackColor = NatkiColors.Surface,
+                            ),
+                        )
+                    }
+                    update.statusText?.let { status ->
+                        Text(
+                            text = status,
+                            color = if (update.availableUpdate != null) NatkiColors.Primary else NatkiColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    update.error?.let { err ->
+                        Text(
+                            text = err,
+                            color = NatkiColors.ErrorText,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    val available = update.availableUpdate
+                    Button(
+                        onClick = {
+                            if (available != null) onOpenUpdateDialog() else onCheckForUpdates()
+                        },
+                        enabled = !update.isChecking && !update.isDownloading,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = NatkiColors.Primary,
+                            contentColor = NatkiColors.OnPrimary,
+                        ),
+                    ) {
+                        if (update.isChecking) {
+                            CircularProgressIndicator(
+                                color = NatkiColors.OnPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        } else {
+                            Text(
+                                text = if (available != null) "Update to ${available.tagName}" else "Check for updates",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            GlassCard {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Natki Mobile",
                         color = NatkiColors.TextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "Version: $version",
-                        color = NatkiColors.TextSecondary,
-                        fontSize = 13.sp,
                     )
                     Text(
                         text = "Powered by natki-core v2.2.0 (InnerTube auto IPv6 ↔ IPv4 fallback & bot-check guards) + Media3 background playback.",

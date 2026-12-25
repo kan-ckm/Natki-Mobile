@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -48,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +60,9 @@ import app.natki.mobile.core.Track
 import app.natki.mobile.playback.PlaybackController
 import app.natki.mobile.playback.PlaybackUiState
 import app.natki.mobile.ui.theme.NatkiColors
+import app.natki.mobile.update.ApkInstaller
+import app.natki.mobile.update.InstallLaunchResult
+import app.natki.mobile.update.formatBytesMb
 
 @Composable
 fun NatkiApp(
@@ -65,6 +72,7 @@ fun NatkiApp(
     val ui by viewModel.state.collectAsState()
     val playback by playbackController.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     var showNowPlaying by remember { mutableStateOf(false) }
     var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
@@ -179,7 +187,11 @@ fun NatkiApp(
                 AppTab.SETTINGS -> SettingsScreen(
                     version = ui.version,
                     highQualityAudio = ui.highQualityAudio,
+                    update = ui.update,
                     onHighQualityChange = viewModel::setHighQualityAudio,
+                    onIncludeBetaChange = viewModel::setIncludeBetaUpdates,
+                    onCheckForUpdates = { viewModel.checkForUpdates(userInitiated = true) },
+                    onOpenUpdateDialog = viewModel::reopenUpdateDialog,
                 )
             }
         }
@@ -239,6 +251,108 @@ fun NatkiApp(
             confirmButton = {
                 TextButton(onClick = { playlistPickerTrack = null }) {
                     Text("Close", color = NatkiColors.Primary)
+                }
+            },
+        )
+    }
+
+    val availableUpdate = ui.update.availableUpdate
+    if (availableUpdate != null && ui.update.dismissedTag != availableUpdate.tagName) {
+        val readyApk = ui.update.downloadedApk
+        AlertDialog(
+            onDismissRequest = {
+                if (!ui.update.isDownloading) viewModel.dismissUpdateDialog()
+            },
+            containerColor = NatkiColors.Surface,
+            title = {
+                Text(
+                    text = "Update available: ${availableUpdate.tagName}",
+                    color = NatkiColors.Primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val sizeLabel = formatBytesMb(availableUpdate.apkSizeBytes)
+                    Text(
+                        text = buildString {
+                            append(availableUpdate.apkName)
+                            if (sizeLabel.isNotBlank()) append(" · $sizeLabel")
+                        },
+                        color = NatkiColors.TextSecondary,
+                        fontSize = 12.sp,
+                    )
+                    if (availableUpdate.notes.isNotBlank()) {
+                        Text(
+                            text = availableUpdate.notes,
+                            color = NatkiColors.TextPrimary,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                    if (ui.update.isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { ui.update.downloadProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = NatkiColors.Primary,
+                            trackColor = NatkiColors.Border,
+                        )
+                        Text(
+                            text = "Downloading ${(ui.update.downloadProgress * 100).toInt()}%...",
+                            color = NatkiColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    ui.update.error?.let { err ->
+                        Text(
+                            text = err,
+                            color = NatkiColors.ErrorText,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !ui.update.isDownloading,
+                    onClick = {
+                        if (readyApk != null) {
+                            when (ApkInstaller.install(context, readyApk)) {
+                                InstallLaunchResult.Launched -> Unit
+                                InstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                                    viewModel.postStatusMessage(
+                                        "Allow installing unknown apps for Natki, then tap Install again.",
+                                    )
+                                }
+                            }
+                        } else {
+                            viewModel.downloadUpdate()
+                        }
+                    },
+                ) {
+                    Text(
+                        text = when {
+                            ui.update.isDownloading -> "Downloading..."
+                            readyApk != null -> "Install"
+                            else -> "Update now"
+                        },
+                        color = NatkiColors.Primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !ui.update.isDownloading,
+                    onClick = viewModel::dismissUpdateDialog,
+                ) {
+                    Text("Later", color = NatkiColors.TextSecondary)
                 }
             },
         )

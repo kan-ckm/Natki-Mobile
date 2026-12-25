@@ -15,6 +15,7 @@ import app.natki.mobile.playback.PlaybackController
 import app.natki.mobile.ui.NatkiApp
 import app.natki.mobile.ui.NatkiViewModel
 import app.natki.mobile.ui.theme.NatkiTheme
+import app.natki.mobile.update.GitHubAppUpdater
 
 class MainActivity : ComponentActivity() {
     private lateinit var playbackController: PlaybackController
@@ -35,10 +36,15 @@ class MainActivity : ComponentActivity() {
         }
 
         val core = FfiNatkiCoreClient(filesDir.absolutePath)
+        val updater = GitHubAppUpdater(applicationContext)
         playbackController = PlaybackController(this, core)
         val viewModel = ViewModelProvider(
             this,
-            NatkiViewModel.Factory(core),
+            NatkiViewModel.Factory(
+                core = core,
+                updater = updater,
+                installedVersion = BuildConfig.VERSION_NAME,
+            ),
         )[NatkiViewModel::class.java]
 
         setContent {

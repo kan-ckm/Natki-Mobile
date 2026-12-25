@@ -7,6 +7,9 @@ import app.natki.mobile.core.ResolvedStream
 import app.natki.mobile.core.Track
 import app.natki.mobile.core.UserPlaylist
 import app.natki.mobile.ui.NatkiViewModel
+import app.natki.mobile.update.AppUpdater
+import app.natki.mobile.update.AvailableUpdate
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -77,6 +80,36 @@ class NatkiViewModelTest {
         vm.deletePlaylist(plId)
         advanceUntilIdle()
         assertTrue(vm.state.value.playlists.isEmpty())
+    }
+
+    @Test
+    fun checkForUpdatesPublishesAvailableBetaRelease() = runTest {
+        val expected = AvailableUpdate(
+            tagName = "beta-0.2",
+            title = "Natki Mobile beta-0.2",
+            notes = "In-app auto-updater",
+            apkName = "Natki-Mobile-beta-0.2-arm64-v8a.apk",
+            apkUrl = "https://example.com/beta-0.2.apk",
+            apkSizeBytes = 20_000_000L,
+            sha256Url = "https://example.com/SHA256SUMS.txt",
+        )
+        val fakeUpdater = object : AppUpdater {
+            override suspend fun checkForUpdate(
+                currentVersion: String,
+                includeBeta: Boolean,
+            ): Result<AvailableUpdate?> = Result.success(expected)
+
+            override suspend fun downloadAndVerify(
+                update: AvailableUpdate,
+                onProgress: (Float) -> Unit,
+            ): Result<File> = Result.failure(UnsupportedOperationException("Not used in JVM unit test"))
+        }
+
+        val vm = NatkiViewModel(FakeNatkiCoreClient(), fakeUpdater, installedVersion = "beta-0.1")
+        advanceUntilIdle()
+
+        assertEquals("beta-0.2", vm.state.value.update.availableUpdate?.tagName)
+        assertEquals("beta-0.1", vm.state.value.version)
     }
 
     private class FakeNatkiCoreClient(

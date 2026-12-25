@@ -8,6 +8,9 @@ import app.natki.mobile.core.LyricsData
 import app.natki.mobile.core.NatkiCoreClient
 import app.natki.mobile.core.Track
 import app.natki.mobile.core.UserPlaylist
+import app.natki.mobile.update.AppUpdater
+import app.natki.mobile.update.AvailableUpdate
+import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,8 +25,20 @@ enum class AppTab(val label: String) {
     SETTINGS("Settings"),
 }
 
+data class UpdateUiState(
+    val includeBeta: Boolean = true,
+    val isChecking: Boolean = false,
+    val availableUpdate: AvailableUpdate? = null,
+    val dismissedTag: String? = null,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadedApk: File? = null,
+    val statusText: String? = null,
+    val error: String? = null,
+)
+
 data class NatkiUiState(
-    val version: String = "beta-0.1",
+    val version: String = "beta-0.2",
     val selectedTab: AppTab = AppTab.HOME,
     val isLoadingHome: Boolean = false,
     val homeSections: List<HomeSection> = emptyList(),
@@ -40,21 +55,28 @@ data class NatkiUiState(
     val isLoadingLyrics: Boolean = false,
     val lyrics: LyricsData? = null,
     val highQualityAudio: Boolean = true,
+    val update: UpdateUiState = UpdateUiState(),
     val statusMessage: String? = null,
 )
 
 class NatkiViewModel(
     private val core: NatkiCoreClient,
+    private val updater: AppUpdater? = null,
+    private val installedVersion: String = "beta-0.2",
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(NatkiUiState())
+    private val _state = MutableStateFlow(NatkiUiState(version = installedVersion))
     val state: StateFlow<NatkiUiState> = _state.asStateFlow()
 
     private var searchJob: Job? = null
     private var lyricsJob: Job? = null
+    private var updateJob: Job? = null
 
     init {
         refreshAll()
+        if (updater != null) {
+            checkForUpdates(userInitiated = false)
+        }
     }
 
     fun selectTab(tab: AppTab) {
@@ -63,8 +85,7 @@ class NatkiViewModel(
 
     fun refreshAll() {
         viewModelScope.launch {
-            val version = core.appVersion()
-            _state.update { it.copy(version = version) }
+            _state.update { it.copy(version = installedVersion) }
             refreshLibrary()
             loadHome()
         }
@@ -206,13 +227,145 @@ class NatkiViewModel(
         _state.update { it.copy(highQualityAudio = enabled) }
     }
 
+    fun setIncludeBetaUpdates(enabled: Boolean) {
+        _state.update {
+            it.copy(
+                update = it.update.copy(
+                    includeBeta = enabled,
+                    dismissedTag = null,
+                    error = null,
+                ),
+            )
+        }
+        checkForUpdates(userInitiated = true)
+    }
+
+    fun checkForUpdates(userInitiated: Boolean) {
+        val currentUpdater = updater ?: return
+        if (_state.value.update.isChecking || _state.value.update.isDownloading) return
+        val includeBeta = _state.value.update.includeBeta
+
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    update = it.update.copy(
+                        isChecking = true,
+                        error = null,
+                        statusText = if (userInitiated) "Checking GitHub Releases..." else it.update.statusText,
+                    ),
+                )
+            }
+            currentUpdater.checkForUpdate(installedVersion, includeBeta)
+                .onSuccess { found ->
+                    _state.update { prev ->
+                        val nextStatus = when {
+                            found != null -> "Update available: ${found.tagName}"
+                            userInitiated -> "You're up to date ($installedVersion)."
+                            else -> prev.update.statusText
+                        }
+                        prev.copy(
+                            update = prev.update.copy(
+                                isChecking = false,
+                                availableUpdate = found,
+                                dismissedTag = if (userInitiated) null else prev.update.dismissedTag,
+                                downloadedApk = if (found?.tagName == prev.update.availableUpdate?.tagName) {
+                                    prev.update.downloadedApk
+                                } else {
+                                    null
+                                },
+                                statusText = nextStatus,
+                                error = null,
+                            ),
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val message = err.message ?: "Could not check for updates."
+                    _state.update {
+                        it.copy(
+                            update = it.update.copy(
+                                isChecking = false,
+                                statusText = if (userInitiated) null else it.update.statusText,
+                                error = if (userInitiated) message else null,
+                            ),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun downloadUpdate() {
+        val currentUpdater = updater ?: return
+        val available = _state.value.update.availableUpdate ?: return
+        if (_state.value.update.isDownloading) return
+
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    update = it.update.copy(
+                        isDownloading = true,
+                        downloadProgress = 0f,
+                        downloadedApk = null,
+                        error = null,
+                        statusText = "Downloading ${available.tagName}...",
+                    ),
+                )
+            }
+            currentUpdater.downloadAndVerify(available) { progress ->
+                _state.update {
+                    it.copy(update = it.update.copy(downloadProgress = progress))
+                }
+            }.onSuccess { apkFile ->
+                _state.update {
+                    it.copy(
+                        update = it.update.copy(
+                            isDownloading = false,
+                            downloadProgress = 1f,
+                            downloadedApk = apkFile,
+                            statusText = "Ready to install ${available.tagName}",
+                        ),
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        update = it.update.copy(
+                            isDownloading = false,
+                            downloadProgress = 0f,
+                            error = err.message ?: "Update download failed.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        val tag = _state.value.update.availableUpdate?.tagName ?: return
+        _state.update { it.copy(update = it.update.copy(dismissedTag = tag)) }
+    }
+
+    fun reopenUpdateDialog() {
+        _state.update { it.copy(update = it.update.copy(dismissedTag = null)) }
+    }
+
+    fun postStatusMessage(message: String) {
+        _state.update { it.copy(statusMessage = message) }
+    }
+
     fun clearStatusMessage() {
         _state.update { it.copy(statusMessage = null) }
     }
 
-    class Factory(private val core: NatkiCoreClient) : ViewModelProvider.Factory {
+    class Factory(
+        private val core: NatkiCoreClient,
+        private val updater: AppUpdater? = null,
+        private val installedVersion: String = "beta-0.2",
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            NatkiViewModel(core) as T
+            NatkiViewModel(core, updater, installedVersion) as T
     }
 }
