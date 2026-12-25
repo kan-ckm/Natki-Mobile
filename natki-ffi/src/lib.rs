@@ -15,13 +15,14 @@ uniffi::setup_scaffolding!();
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum NatkiError {
-    #[error("{message}")]
-    Message { message: String },
+    // Avoid field name `message`, which collides with `kotlin.Throwable.message` in UniFFI Kotlin output
+    #[error("{detail}")]
+    Message { detail: String },
 }
 
 impl From<String> for NatkiError {
-    fn from(message: String) -> Self {
-        Self::Message { message }
+    fn from(detail: String) -> Self {
+        Self::Message { detail }
     }
 }
 
@@ -147,13 +148,13 @@ impl NatkiMobileCore {
     pub fn new(data_dir: String) -> Result<Arc<Self>, NatkiError> {
         let dir = PathBuf::from(&data_dir);
         std::fs::create_dir_all(&dir).map_err(|e| NatkiError::Message {
-            message: format!("Could not create data dir: {e}"),
+            detail: format!("Could not create data dir: {e}"),
         })?;
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .map_err(|e| NatkiError::Message {
-                message: format!("Could not start async runtime: {e}"),
+                detail: format!("Could not start async runtime: {e}"),
             })?;
         let innertube = InnerTube::new();
         let lyrics = LyricsService::new(innertube.clone());
