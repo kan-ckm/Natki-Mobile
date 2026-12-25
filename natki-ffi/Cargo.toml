@@ -14,9 +14,10 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi_bindgen.rs"
 
 [dependencies]
-natki-core = { git = "https://github.com/kan-ckm/Natki.git", tag = "v2.2.0" }
+futures-util = "0.3"
+natki-core = { git = "https://github.com/kan-ckm/Natki.git", rev = "030b25b6df1f62963f774582cf14777bf920e383" }
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util"] }
 uniffi = { version = "0.28.3", features = ["cli"] }
 uuid = { version = "1", features = ["v4"] }
 

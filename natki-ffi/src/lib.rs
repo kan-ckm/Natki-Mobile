@@ -3,11 +3,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use futures_util::StreamExt;
 use natki_core::library::{AppSettings, Library};
 use natki_core::lyrics::models::LyricsQuery;
 use natki_core::lyrics::service::LyricsService;
 use natki_core::youtube::innertube::InnerTube;
-use natki_core::youtube::models::{ArtistRef, AlbumRef, SongItem, YTItem};
+use natki_core::youtube::models::{AlbumRef, ArtistRef, SongItem, YTItem};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use uuid::Uuid;
 
@@ -140,6 +143,171 @@ pub struct NatkiMobileCore {
     innertube: Arc<InnerTube>,
     library: Arc<Library>,
     lyrics: Arc<LyricsService>,
+    proxy_port: u16,
+}
+
+fn start_stream_proxy(rt: &Runtime, innertube: Arc<InnerTube>) -> Result<u16, NatkiError> {
+    let listener = rt
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .map_err(|e| NatkiError::Message {
+            detail: format!("Could not bind local stream proxy: {e}"),
+        })?;
+    let port = listener.local_addr().map_err(|e| NatkiError::Message {
+        detail: format!("Could not read local stream proxy port: {e}"),
+    })?.port();
+
+    rt.spawn(async move {
+        loop {
+            if let Ok((socket, _)) = listener.accept().await {
+                let it = innertube.clone();
+                tokio::spawn(async move {
+                    let _ = handle_proxy_connection(socket, it).await;
+                });
+            }
+        }
+    });
+
+    Ok(port)
+}
+
+async fn handle_proxy_connection(
+    mut socket: TcpStream,
+    innertube: Arc<InnerTube>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut buf = [0u8; 8192];
+    let n = socket.read(&mut buf).await?;
+    if n == 0 {
+        return Ok(());
+    }
+    let request_str = String::from_utf8_lossy(&buf[..n]);
+    let mut lines = request_str.lines();
+    let first_line = lines.next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("GET");
+    let path = parts.next().unwrap_or("/");
+    let is_head = method == "HEAD";
+
+    let mut range_header: Option<String> = None;
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("range") {
+                range_header = Some(v.trim().to_string());
+            }
+        }
+    }
+
+    let bare = path.split('?').next().unwrap_or(path);
+    let Some(video_id) = bare.strip_prefix("/stream/").filter(|s| !s.is_empty()) else {
+        let not_found = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        socket.write_all(not_found.as_bytes()).await?;
+        return Ok(());
+    };
+
+    let info = match innertube.cached_stream(video_id).await {
+        Some(s) => s,
+        None => match innertube.stream(video_id, true).await {
+            Ok(s) => s,
+            Err(err) => {
+                let body = format!("stream unavailable: {err}");
+                let head = format!(
+                    "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                socket.write_all(head.as_bytes()).await?;
+                if !is_head {
+                    socket.write_all(body.as_bytes()).await?;
+                }
+                return Ok(());
+            }
+        },
+    };
+
+    // Route through innertube.stream_http() so ExoPlayer uses the exact same IP family & headers
+    let mut req = innertube.stream_http().get(&info.url);
+    for (k, v) in &info.headers {
+        req = req.header(k, v);
+    }
+    if let Some(ref r) = range_header {
+        req = req.header("Range", r);
+    }
+
+    let upstream = req.send().await?;
+    let status = upstream.status();
+    let header_val = |name: &str| {
+        upstream
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let content_type = header_val("content-type").unwrap_or_else(|| "audio/mp4".to_string());
+    let content_length = header_val("content-length");
+    let content_range = header_val("content-range");
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("OK"),
+        content_type
+    );
+    if let Some(cl) = content_length {
+        head.push_str(&format!("Content-Length: {cl}\r\n"));
+    }
+    if let Some(ref cr) = content_range {
+        head.push_str(&format!("Content-Range: {cr}\r\n"));
+    }
+    head.push_str("\r\n");
+    socket.write_all(head.as_bytes()).await?;
+
+    if !is_head {
+        let mut pos = response_start_offset(status.as_u16(), content_range.as_deref());
+        let patch = info.patched_init.as_deref();
+        let mut stream = upstream.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk?;
+            let written = match (patch, pos) {
+                (Some(p), Some(cur)) if cur < p.len() as u64 => {
+                    let mut patched = bytes.to_vec();
+                    apply_prefix_patch(&mut patched, cur, p);
+                    socket.write_all(&patched).await
+                }
+                _ => socket.write_all(&bytes).await,
+            };
+            if written.is_err() {
+                break;
+            }
+            if let Some(ref mut cur) = pos {
+                *cur = cur.saturating_add(bytes.len() as u64);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn response_start_offset(status: u16, content_range: Option<&str>) -> Option<u64> {
+    match status {
+        200 => Some(0),
+        206 => {
+            let rest = content_range?.trim().strip_prefix("bytes ")?;
+            let (start, _) = rest.split_once('-')?;
+            start.trim().parse::<u64>().ok()
+        }
+        _ => None,
+    }
+}
+
+fn apply_prefix_patch(buf: &mut [u8], offset: u64, patch: &[u8]) {
+    let Ok(start) = usize::try_from(offset) else {
+        return;
+    };
+    if start >= patch.len() {
+        return;
+    }
+    let overlap = buf.len().min(patch.len() - start);
+    buf[..overlap].copy_from_slice(&patch[start..start + overlap]);
 }
 
 #[uniffi::export]
@@ -157,6 +325,8 @@ impl NatkiMobileCore {
                 detail: format!("Could not start async runtime: {e}"),
             })?;
         let innertube = InnerTube::new();
+        let proxy_port = start_stream_proxy(&rt, innertube.clone())?;
+        rt.block_on(innertube.set_proxy_port(proxy_port));
         let lyrics = LyricsService::new(innertube.clone());
         let library = Library::open(dir.join("Library.json"));
         Ok(Arc::new(Self {
@@ -164,6 +334,7 @@ impl NatkiMobileCore {
             innertube,
             library,
             lyrics,
+            proxy_port,
         }))
     }
 
@@ -220,13 +391,22 @@ impl NatkiMobileCore {
         let info = self
             .rt
             .block_on(self.innertube.stream(&video_id, high_quality))?;
-        let headers = info
-            .headers
-            .into_iter()
-            .map(|(name, value)| HttpHeader { name, value })
-            .collect();
+        let (url, headers) = if info.is_hls {
+            (
+                info.url,
+                info.headers
+                    .into_iter()
+                    .map(|(name, value)| HttpHeader { name, value })
+                    .collect(),
+            )
+        } else {
+            (
+                format!("http://127.0.0.1:{}/stream/{}", self.proxy_port, video_id),
+                Vec::new(),
+            )
+        };
         Ok(MobileStream {
-            url: info.url,
+            url,
             codec: info.codec,
             format_label: info.format_label,
             is_hls: info.is_hls,
@@ -422,6 +602,21 @@ mod tests {
         let core = NatkiMobileCore::new(dir.to_string_lossy().into_owned()).unwrap();
         let res = core.search_songs("   ".to_string()).unwrap();
         assert!(res.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn loopback_proxy_binds_and_returns_404_on_unknown_route() {
+        use std::io::{Read, Write};
+        let dir = temp_dir("proxy");
+        let core = NatkiMobileCore::new(dir.to_string_lossy().into_owned()).unwrap();
+        assert!(core.proxy_port > 0);
+        let mut conn = std::net::TcpStream::connect(("127.0.0.1", core.proxy_port)).unwrap();
+        conn.write_all(b"GET /unknown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let mut resp = String::new();
+        conn.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 404"), "unexpected response: {resp}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

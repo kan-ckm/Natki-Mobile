@@ -303,12 +303,18 @@ class PlaybackController(
                 }
                 core.recordPlay(track)
             }.onFailure { err ->
+                val raw = err.message ?: "Unable to stream this track right now."
+                val display = raw
+                    .removePrefix("detail=")
+                    .replace("Message: detail=", "")
+                    .trim()
+                    .ifBlank { "Unable to stream this track right now." }
                 _state.update {
                     it.copy(
                         isResolving = false,
                         isBuffering = false,
                         isPlaying = false,
-                        error = err.message ?: "Unable to stream this track right now.",
+                        error = display,
                     )
                 }
             }
