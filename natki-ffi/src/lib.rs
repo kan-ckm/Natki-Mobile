@@ -387,7 +387,9 @@ mod tests {
             assert_eq!(core.liked_songs()[0].id, "vidA");
 
             core.record_play(song_a.clone());
+            std::thread::sleep(std::time::Duration::from_millis(2));
             core.record_play(song_b.clone());
+            std::thread::sleep(std::time::Duration::from_millis(2));
             core.record_play(song_a.clone());
             let recent = core.recent_songs(10);
             assert_eq!(recent.len(), 2);
