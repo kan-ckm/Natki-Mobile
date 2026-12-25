@@ -50,7 +50,10 @@ if [[ "$PROFILE" == "release" ]]; then
 fi
 
 echo "==> Building natki-ffi ($PROFILE) for ABIs: ${ABIS[*]}"
-cargo ndk "${NDK_ARGS[@]}" -o "$JNI_OUT" build "${BUILD_FLAG[@]}" --manifest-path "$FFI_DIR/Cargo.toml"
+(
+  cd "$FFI_DIR"
+  cargo ndk "${NDK_ARGS[@]}" -o "$JNI_OUT" build "${BUILD_FLAG[@]}"
+)
 
 FIRST_ABI="${ABIS[0]}"
 SO_PATH="$JNI_OUT/$FIRST_ABI/libnatki_ffi.so"
