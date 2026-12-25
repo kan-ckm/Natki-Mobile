@@ -24,4 +24,4 @@ uuid = { version = "1", features = ["v4"] }
 lto = "thin"
 codegen-units = 1
 opt-level = 3
-strip = true
+strip = "debuginfo"

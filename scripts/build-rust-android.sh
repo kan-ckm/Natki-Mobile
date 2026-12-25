@@ -55,22 +55,31 @@ echo "==> Building natki-ffi ($PROFILE) for ABIs: ${ABIS[*]}"
   cargo ndk "${NDK_ARGS[@]}" -o "$JNI_OUT" build "${BUILD_FLAG[@]}"
 )
 
-FIRST_ABI="${ABIS[0]}"
-SO_PATH="$JNI_OUT/$FIRST_ABI/libnatki_ffi.so"
-if [[ ! -f "$SO_PATH" ]]; then
-  echo "Expected shared library not found: $SO_PATH" >&2
-  exit 1
-fi
-
-echo "==> Generating UniFFI Kotlin bindings from $SO_PATH"
+echo "==> Building host unstripped cdylib + uniffi-bindgen for Kotlin binding generation"
 (
   cd "$FFI_DIR"
-  cargo run --bin uniffi-bindgen -- generate \
-    --library "$SO_PATH" \
+  cargo build --lib --bin uniffi-bindgen
+  if [[ -f "target/debug/libnatki_ffi.so" ]]; then
+    HOST_LIB="target/debug/libnatki_ffi.so"
+  elif [[ -f "target/debug/libnatki_ffi.dylib" ]]; then
+    HOST_LIB="target/debug/libnatki_ffi.dylib"
+  else
+    echo "Expected host library not found in $FFI_DIR/target/debug/" >&2
+    exit 1
+  fi
+  echo "==> Generating UniFFI Kotlin bindings from $HOST_LIB"
+  ./target/debug/uniffi-bindgen generate \
+    --library "$HOST_LIB" \
     --language kotlin \
     --out-dir "$KT_OUT"
 )
 
+GENERATED_KT="$KT_OUT/uniffi/natki_ffi/natki_ffi.kt"
+if [[ ! -s "$GENERATED_KT" ]]; then
+  echo "Expected generated UniFFI Kotlin bindings missing or empty: $GENERATED_KT" >&2
+  exit 1
+fi
+
 echo "==> Done:"
 find "$JNI_OUT" -name "*.so" -exec ls -lh {} +
-find "$KT_OUT/uniffi" -name "*.kt" 2>/dev/null || true
+ls -lh "$GENERATED_KT"
